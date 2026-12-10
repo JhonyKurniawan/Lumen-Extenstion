@@ -1,0 +1,13 @@
+[package]
+name = "ngefilm21"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lumen-ext-sdk = { path = "../../core/crates/lumen-ext-sdk" }
+lumen-model = { path = "../../core/crates/lumen-model" }
+lumen-resolvers = { path = "../resolvers" }
+serde = { version = "1", features = ["derive"] }

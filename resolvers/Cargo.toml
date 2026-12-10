@@ -1,0 +1,10 @@
+[package]
+name = "lumen-resolvers"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+lumen-ext-sdk = { path = "../../core/crates/lumen-ext-sdk" }
+lumen-model = { path = "../../core/crates/lumen-model" }
+regex = "1"
+serde_json = "1"

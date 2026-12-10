@@ -1,0 +1,58 @@
+{
+    "name":  "Lumen Extensions (SFW)",
+    "public_key":  "501b4792eba6b4ea2b83a911e31fed5de0a86a88c07024297cbfae7eb4887d6b",
+    "extensions":  [
+                       {
+                           "id":  "otakudesu",
+                           "name":  "Otakudesu",
+                           "version":  "0.2.1",
+                           "abi_version":  1,
+                           "kinds":  [
+                                         "anime"
+                                     ],
+                           "icon_url":  "https://otakudesu.blog/wp-content/uploads/2017/06/Logo-1.png",
+                           "url_wasm":  "https://raw.githubusercontent.com/JhonyKurniawan/Lumen-Extenstion/main/repo/otakudesu.wasm",
+                           "sha256":  "937fb4b7ce8c561d60f401957d0e783197a7f5e66fc020f074b12334cf9c5071",
+                           "signature":  "726d6ff83463a58314e7b71be7b806ed9b9aa30101d88888c0bc26f534c3f347a5f2f61d08bb50fc268bfeef749d8ecb4281a2fc953836b06ac4c2f42eb5f40e"
+                       },
+                       {
+                           "id":  "samehadaku",
+                           "name":  "Samehadaku",
+                           "version":  "0.1.1",
+                           "abi_version":  1,
+                           "kinds":  [
+                                         "anime"
+                                     ],
+                           "icon_url":  "https://v2.samehadaku.how/wp-content/uploads/2020/04/cropped-download-1-192x192.jpg",
+                           "url_wasm":  "https://raw.githubusercontent.com/JhonyKurniawan/Lumen-Extenstion/main/repo/samehadaku.wasm",
+                           "sha256":  "342c531cd52622270e0606c6e2efd0cc197b993d21608852849e7a895e9bcdbe",
+                           "signature":  "af0d5bbbb708042187fd7879791e113ecbd8a455e75ac564add6eb81b68d4d31c6b0ffb5096fd46bea7267af1e4687c55935051143a8c7af32d757578fad620b"
+                       },
+                       {
+                           "id":  "ngefilm21",
+                           "name":  "Ngefilm21",
+                           "version":  "0.1.0",
+                           "abi_version":  1,
+                           "kinds":  [
+                                         "film"
+                                     ],
+                           "icon_url":  "https://new39.ngefilm.site/wp-content/uploads/2023/08/cropped-imageedit_8_4481000408.png",
+                           "url_wasm":  "https://raw.githubusercontent.com/JhonyKurniawan/Lumen-Extenstion/main/repo/ngefilm21.wasm",
+                           "sha256":  "47e16c2bac88a36c72ba51ccdccc03299dbec63767dd0ba33d206d1a31b03714",
+                           "signature":  "144496071228c5d9c23f996669c3ef6870e51a7776d1fea91ef04b30d45c281f5e6cf0a42e8d9b4b7af7f694d44468d20e01ecf2ef914150e17d5573a2598503"
+                       },
+                       {
+                           "id":  "bilibili",
+                           "name":  "Bilibili",
+                           "version":  "0.1.2",
+                           "abi_version":  1,
+                           "kinds":  [
+                                         "video"
+                                     ],
+                           "icon_url":  "https://play-lh.googleusercontent.com/qFtim49LDuuxWOrL9isvvwYAaPjdxOybw-7e_3dfGYe74XC8gtS9rfbo8m2gqJ4_2ip9aqnDHu7TlEJCBpnuglQ=s256",
+                           "url_wasm":  "https://raw.githubusercontent.com/JhonyKurniawan/Lumen-Extenstion/main/repo/bilibili.wasm",
+                           "sha256":  "41c3b8652bfaddbc5624b277b9c59bc3828d5fb9123af231d176e21a564f17e4",
+                           "signature":  "f59b8967eeb2d8951a7210d5c2d212c5f46ae3ab0e7543268bfb67a9aca78849d1d656418f22150397b32a14e0153ae3c876fb7c929a0c1348f01ea6a0fb6c0f"
+                       }
+                   ]
+}
