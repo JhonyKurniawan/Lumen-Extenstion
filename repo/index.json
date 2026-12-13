@@ -18,15 +18,15 @@
     {
       "id": "samehadaku",
       "name": "Samehadaku",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "abi_version": 1,
       "kinds": [
         "anime"
       ],
       "icon_url": "https://v2.samehadaku.how/wp-content/uploads/2020/04/cropped-download-1-192x192.jpg",
       "url_wasm": "https://raw.githubusercontent.com/JhonyKurniawan/Lumen-Extenstion/main/repo/samehadaku.wasm",
-      "sha256": "342c531cd52622270e0606c6e2efd0cc197b993d21608852849e7a895e9bcdbe",
-      "signature": "af0d5bbbb708042187fd7879791e113ecbd8a455e75ac564add6eb81b68d4d31c6b0ffb5096fd46bea7267af1e4687c55935051143a8c7af32d757578fad620b"
+      "sha256": "29656844a9900c363a161fbf632b26fe4fe89f84bf4e34a547ea2ecd9ca50544",
+      "signature": "9cfa89201e5ea491ac4591d58e639cabe810ed6ffb12041edf1fe5c97a849e5976f215aeaeeac888b01edb48cc054779e6a0221212cd333b60bef39b85982b0d"
     },
     {
       "id": "ngefilm21",

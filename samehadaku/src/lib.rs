@@ -24,7 +24,7 @@ impl Samehadaku {
             .to_string()
     }
 
-    fn fetch_page(&self, url: &str) -> ExtResult<String> {
+    fn fetch_page_with_url(&self, url: &str) -> ExtResult<(String, String)> {
         let resp = host::http_get(
             url,
             vec![
@@ -56,7 +56,16 @@ impl Samehadaku {
                 format!("HTTP {} saat memuat {url}", resp.status),
             ));
         }
-        Ok(resp.body)
+        let final_url = if resp.final_url.trim().is_empty() {
+            url.to_string()
+        } else {
+            resp.final_url
+        };
+        Ok((resp.body, final_url))
+    }
+
+    fn fetch_page(&self, url: &str) -> ExtResult<String> {
+        self.fetch_page_with_url(url).map(|(body, _)| body)
     }
 
     fn fetch_ordered(&self, order: &str, page: u32) -> ExtResult<Page<MediaRef>> {
@@ -93,12 +102,33 @@ fn is_challenge_response(resp: &HttpResponse) -> bool {
 
 fn detect_quality_from_label(label: &str) -> Option<String> {
     let lower = label.to_ascii_lowercase();
-    for tag in ["1080p", "720p", "480p", "360p"] {
+    for tag in ["2160p", "1440p", "1080p", "720p", "480p", "360p"] {
         if lower.contains(tag) {
             return Some(tag.to_string());
         }
     }
+    if lower.contains("fullhd") || lower.contains("fhd") {
+        return Some("1080p".to_string());
+    }
+    if lower.contains("mp4hd") {
+        return Some("720p".to_string());
+    }
     None
+}
+
+fn stream_reliability_rank(src: &VideoSource) -> u32 {
+    let u = src.url.to_ascii_lowercase();
+    if u.contains("wibufile.com") {
+        5
+    } else if u.contains("r2.cloudflarestorage.com") {
+        4
+    } else if u.contains("googlevideo.com") {
+        3
+    } else if u.contains("pixeldrain.com") {
+        1
+    } else {
+        2
+    }
 }
 
 fn quality_rank(q: Option<&str>) -> u32 {
@@ -226,7 +256,7 @@ impl Extension for Samehadaku {
         let slug = episode_id.trim_matches('/');
         let base = self.base_url();
         let url = format!("{base}/{slug}/");
-        let html = self.fetch_page(&url)?;
+        let (html, final_url) = self.fetch_page_with_url(&url)?;
 
         let embeds = parser::parse_embed_buttons(&html);
         let mut sources: Vec<VideoSource> = Vec::new();
@@ -238,7 +268,7 @@ impl Extension for Samehadaku {
                 continue;
             }
             let quality = detect_quality_from_label(&label);
-            let resolved = lumen_resolvers::resolve_embed(&embed_url, &url, &label, quality);
+            let resolved = lumen_resolvers::resolve_embed(&embed_url, &final_url, &label, quality);
             for src in resolved {
                 if !sources.iter().any(|s| s.url == src.url) {
                     sources.push(src);
@@ -253,7 +283,12 @@ impl Extension for Samehadaku {
             ));
         }
 
-        sources.sort_by_key(|a| std::cmp::Reverse(quality_rank(a.quality.as_deref())));
+        sources.sort_by_key(|a| {
+            (
+                std::cmp::Reverse(quality_rank(a.quality.as_deref())),
+                std::cmp::Reverse(stream_reliability_rank(a)),
+            )
+        });
         Ok(sources)
     }
 

@@ -11,23 +11,44 @@ pub fn resolve_embed(
     server: &str,
     quality: Option<String>,
 ) -> Vec<VideoSource> {
-    let lower = embed_url.to_ascii_lowercase();
+    let trimmed = embed_url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    // Fast-path: if the embed URL is ALREADY a direct video file/playlist (e.g.
+    // `https://s0.wibufile.com/video01/...mp4`), never download it as HTML!
+    if is_direct_media_file_url(&lower) {
+        let inferred_q = quality.or_else(|| detect_quality_label(trimmed));
+        return vec![make_source(
+            trimmed.to_string(),
+            server,
+            &inferred_q,
+            &[],
+            Vec::new(),
+        )];
+    }
 
     if lower.contains("pixeldrain.com/u/") || lower.contains("pixeldrain.com/l/") {
-        if let Some(src) = resolve_pixeldrain(embed_url, server, quality.clone()) {
+        if let Some(src) = resolve_pixeldrain(trimmed, server, quality.clone()) {
             return vec![src];
         }
     }
 
     let headers = vec![("Referer".to_string(), referer.to_string())];
-    let Ok(resp) = host::http_get(embed_url, headers) else {
+    let Ok(resp) = host::http_get(trimmed, headers) else {
         return Vec::new();
     };
     if resp.status >= 400 || resp.body.is_empty() {
         return Vec::new();
     }
 
-    extract_from_html(&resp.body, &resp.final_url, server, quality)
+    let mut sources = extract_from_html(&resp.body, &resp.final_url, server, quality.clone());
+
+    // Wibufile embed pages load their MP4 URL via an AJAX call to `//api.wibufile.com/api/?...`.
+    if sources.is_empty() && resp.final_url.to_ascii_lowercase().contains("wibufile.com") {
+        sources = resolve_wibufile_api(&resp.body, &resp.final_url, server, &quality);
+    }
+
+    sources
 }
 
 /// Pure parser usable both at runtime (inside WASM) and in offline fixture tests.
@@ -75,6 +96,11 @@ pub fn extract_from_html(
                 }
             }
         }
+    }
+
+    // 3b. Blogger (`blogger.com/video.g`) unicode-escaped `googlevideo.com/videoplayback` streams
+    if results.is_empty() {
+        extract_blogger_sources(html, server, &quality, &mut results);
     }
 
     // 4. Direct JS file:"..." / src:"..." or variable assignment `const videoURL = "..."`
@@ -216,6 +242,146 @@ fn extract_filedon_sources(
             subtitles: Vec::new(),
         },
     );
+}
+
+fn extract_blogger_sources(
+    html: &str,
+    server: &str,
+    default_quality: &Option<String>,
+    out: &mut Vec<VideoSource>,
+) {
+    if !html.contains("googlevideo.com/videoplayback") {
+        return;
+    }
+    let Ok(re) = Regex::new(r#"https://[^"'&\\\s<>]+googlevideo\.com/videoplayback[^"'&<>]+"#)
+    else {
+        return;
+    };
+    for m in re.find_iter(html) {
+        let decoded = unescape_html(m.as_str())
+            .replace("\\u003d", "=")
+            .replace("\\u003D", "=")
+            .replace("\\u0026", "&")
+            .replace("\\u002f", "/")
+            .replace("\\u002F", "/")
+            .replace("\\/", "/");
+        if !decoded.starts_with("https://")
+            || decoded.len() < 40
+            || !decoded.contains("mime=video/mp4")
+        {
+            continue;
+        }
+        let itag_q = if decoded.contains("itag=37") {
+            Some("1080p".to_string())
+        } else if decoded.contains("itag=22") {
+            Some("720p".to_string())
+        } else if decoded.contains("itag=18") {
+            Some("360p".to_string())
+        } else {
+            None
+        };
+        let quality = default_quality.clone().or(itag_q);
+        // Blogger repeats the same itag across multiple fallback arrays in the page JSON;
+        // keep only one clean MP4 entry per (server, quality).
+        if out
+            .iter()
+            .any(|s| s.server == server && s.quality == quality)
+        {
+            continue;
+        }
+        push_unique(
+            out,
+            VideoSource {
+                url: decoded,
+                kind: StreamKind::Mp4,
+                quality,
+                server: server.to_string(),
+                headers: Vec::new(),
+                subtitles: Vec::new(),
+            },
+        );
+    }
+}
+
+fn resolve_wibufile_api(
+    embed_html: &str,
+    embed_url: &str,
+    server: &str,
+    default_quality: &Option<String>,
+) -> Vec<VideoSource> {
+    let Ok(re) = Regex::new(r#"url\s*:\s*["']((?:https?:)?//api\.wibufile\.com/api/\?[^"']+)["']"#)
+    else {
+        return Vec::new();
+    };
+    let Some(raw_api) = re
+        .captures(embed_html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+    else {
+        return Vec::new();
+    };
+    let api_url = if raw_api.starts_with("//") {
+        format!("https:{raw_api}")
+    } else {
+        raw_api.to_string()
+    };
+    let headers = vec![
+        ("Referer".to_string(), embed_url.to_string()),
+        ("X-Requested-With".to_string(), "XMLHttpRequest".to_string()),
+    ];
+    let Ok(resp) = host::http_get(&api_url, headers) else {
+        return Vec::new();
+    };
+    if resp.status >= 400 || resp.body.is_empty() {
+        return Vec::new();
+    }
+    extract_wibufile_api_json(&resp.body, server, default_quality)
+}
+
+fn extract_wibufile_api_json(
+    json_body: &str,
+    server: &str,
+    default_quality: &Option<String>,
+) -> Vec<VideoSource> {
+    let Ok(val) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = val.get("sources").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(raw_url) = item
+            .get("file")
+            .or_else(|| item.get("url"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let url = raw_url.trim().to_string();
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            continue;
+        }
+        let quality = item
+            .get("label")
+            .and_then(Value::as_str)
+            .and_then(detect_quality_label)
+            .or_else(|| detect_quality_label(&url))
+            .or_else(|| default_quality.clone());
+        push_unique(&mut out, make_source(url, server, &quality, &[], Vec::new()));
+    }
+    out
+}
+
+fn is_direct_media_file_url(lower_url: &str) -> bool {
+    if !(lower_url.starts_with("http://") || lower_url.starts_with("https://")) {
+        return false;
+    }
+    let path_only = lower_url.split(['?', '#']).next().unwrap_or("");
+    path_only.ends_with(".mp4")
+        || path_only.ends_with(".m3u8")
+        || path_only.ends_with(".mkv")
+        || path_only.ends_with(".webm")
 }
 
 fn unpack_packer_script(html: &str) -> Option<String> {
@@ -367,6 +533,7 @@ fn make_source(
         || lower.contains("archive.org")
         || lower.contains("r2.cloudflarestorage.com")
         || lower.contains("odcloud.net")
+        || lower.contains("wibufile.com")
     {
         Vec::new()
     } else {
@@ -404,7 +571,9 @@ fn detect_quality_label(raw: &str) -> Option<String> {
         ("2160", "2160p"),
         ("1440", "1440p"),
         ("1080", "1080p"),
+        ("fullhd", "1080p"),
         ("720", "720p"),
+        ("mp4hd", "720p"),
         ("480", "480p"),
         ("360", "360p"),
     ] {
@@ -577,6 +746,43 @@ const videoURL =
         assert_eq!(sources[0].kind, StreamKind::Mp4);
         assert_eq!(sources[0].quality.as_deref(), Some("720p"));
         assert!(sources[0].headers.is_empty());
+    }
+
+    #[test]
+    fn resolves_direct_wibufile_mp4_without_fetching_html() {
+        let sources = resolve_embed(
+            "https://s0.wibufile.com/video01/Gachiakuta-24-END-FULLHD-SAMEHADAKU.CARE.mp4",
+            "https://v2.samehadaku.how/",
+            "Wibufile 1080p",
+            None,
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].kind, StreamKind::Mp4);
+        assert_eq!(sources[0].quality.as_deref(), Some("1080p"));
+        assert!(sources[0].headers.is_empty());
+    }
+
+    #[test]
+    fn extracts_blogger_unicode_escaped_googlevideo_stream() {
+        let html = r#"&quot;https://rr2---sn-cp1oxu-2ahs.googlevideo.com/videoplayback?expire\u003d1797210488\u0026itag\u003d18\u0026mime\u003dvideo/mp4&quot;"#;
+        let sources = extract_from_html(
+            html,
+            "https://www.blogger.com/video.g?token=abc",
+            "Blogspot",
+            None,
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].quality.as_deref(), Some("360p"));
+        assert!(sources[0].url.contains("expire=1797210488&itag=18&mime=video/mp4"));
+    }
+
+    #[test]
+    fn extracts_wibufile_api_json_sources() {
+        let json = r#"{"status":"ok","sources":[{"file":"https:\/\/s0.wibufile.com\/video01\/Ep-24-480p.mp4","type":"video\/mp4","label":"Original"}]}"#;
+        let sources = extract_wibufile_api_json(json, "Wibufile 480p", &None);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].url, "https://s0.wibufile.com/video01/Ep-24-480p.mp4");
+        assert_eq!(sources[0].quality.as_deref(), Some("480p"));
     }
 
     #[test]
