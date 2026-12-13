@@ -77,17 +77,19 @@ pub fn extract_from_html(
         }
     }
 
-    // 4. Direct JS file:"..." or src:"..." (odstream/arcg archive.org, jwplayer, mp4upload)
+    // 4. Direct JS file:"..." / src:"..." or variable assignment `const videoURL = "..."`
+    //    (odstream/arcg archive.org, odcdn/odcloud lazy player, jwplayer, mp4upload)
     if results.is_empty() {
         if let Ok(re) = Regex::new(
-            r#"(?i)(?:file|src)\s*:\s*["'](https?://[^"'\s]+(?:\.m3u8|\.mp4|\.mkv|videoplayback)[^"'\s]*)["']"#,
+            r#"(?i)(?:video_?url|stream_?url|mp4_?url|hls_?url|file|src)\s*[:=]\s*["'](https?://[^"'\s]+(?:\.m3u8|\.mp4|\.mkv|videoplayback)[^"'\s]*)["']"#,
         ) {
             for cap in re.captures_iter(html) {
                 if let Some(raw) = cap.get(1) {
                     let url = unescape_html(raw.as_str()).trim().to_string();
+                    let inferred_q = quality.clone().or_else(|| detect_quality_label(&url));
                     push_unique(
                         &mut results,
-                        make_source(url, server, &quality, &play_headers, Vec::new()),
+                        make_source(url, server, &inferred_q, &play_headers, Vec::new()),
                     );
                 }
             }
@@ -364,6 +366,7 @@ fn make_source(
     let final_headers = if lower.contains("googlevideo.com")
         || lower.contains("archive.org")
         || lower.contains("r2.cloudflarestorage.com")
+        || lower.contains("odcloud.net")
     {
         Vec::new()
     } else {
@@ -551,6 +554,29 @@ mod tests {
         );
         assert_eq!(sources[0].subtitles.len(), 1);
         assert_eq!(sources[0].subtitles[0].lang, "id");
+    }
+
+    #[test]
+    fn extracts_odcdn_multiline_video_url_assignment() {
+        let html = r#"
+<script>
+const videoURL =
+    "https://cdn.odcloud.net/anime/Otakudesu.io_TINC--12_End_720pv2.mp4";
+</script>"#;
+        let sources = extract_from_html(
+            html,
+            "https://desustream.net/dstream/odcdn/?id=abc123",
+            "odcdn",
+            None,
+        );
+        assert_eq!(sources.len(), 1);
+        assert_eq!(
+            sources[0].url,
+            "https://cdn.odcloud.net/anime/Otakudesu.io_TINC--12_End_720pv2.mp4"
+        );
+        assert_eq!(sources[0].kind, StreamKind::Mp4);
+        assert_eq!(sources[0].quality.as_deref(), Some("720p"));
+        assert!(sources[0].headers.is_empty());
     }
 
     #[test]

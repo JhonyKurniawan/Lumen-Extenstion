@@ -10,7 +10,7 @@ use lumen_model::{
     MediaRef, Page, ScheduleDay, SearchInput, SettingFieldKind, VideoSource,
 };
 
-const DEFAULT_BASE_URL: &str = "https://otakudesu.blog";
+const DEFAULT_BASE_URL: &str = "https://otakudesu.show";
 const KV_GENRES_KEY: &str = "otakudesu_genres_v1";
 const FALLBACK_GENRES: &[(&str, &str)] = &[
     ("action", "Action"),
@@ -37,7 +37,7 @@ impl Otakudesu {
             .to_string()
     }
 
-    fn fetch_page(&self, url: &str) -> ExtResult<String> {
+    fn fetch_page_with_url(&self, url: &str) -> ExtResult<(String, String)> {
         let resp = host::http_get(url, Vec::new())?;
         if resp.status == 403 && resp.body.to_ascii_lowercase().contains("cloudflare") {
             return Err(ExtensionError::new(
@@ -57,7 +57,16 @@ impl Otakudesu {
                 format!("HTTP {} saat memuat {url}", resp.status),
             ));
         }
-        Ok(resp.body)
+        let final_url = if resp.final_url.trim().is_empty() {
+            url.to_string()
+        } else {
+            resp.final_url
+        };
+        Ok((resp.body, final_url))
+    }
+
+    fn fetch_page(&self, url: &str) -> ExtResult<String> {
+        self.fetch_page_with_url(url).map(|(body, _)| body)
     }
 }
 
@@ -76,7 +85,7 @@ impl Extension for Otakudesu {
             },
             default_base_url: DEFAULT_BASE_URL.to_string(),
             icon_url: Some(
-                "https://otakudesu.blog/wp-content/uploads/2017/06/Logo-1.png".to_string(),
+                "https://otakudesu.show/wp-content/uploads/2017/06/Logo-1.png".to_string(),
             ),
             settings: vec![ExtensionSettingDef {
                 key: "base_url".to_string(),
@@ -241,8 +250,11 @@ impl Extension for Otakudesu {
         let slug = episode_id.trim_matches('/');
         let base = self.base_url();
         let url = format!("{base}/episode/{slug}/");
-        let html = self.fetch_page(&url)?;
-        videos::extract_episode_videos(&html, &base, &url)
+        let (html, final_url) = self.fetch_page_with_url(&url)?;
+        // Use the post-redirect origin (e.g. otakudesu.blog -> otakudesu.show) so
+        // WordPress admin-ajax.php POST requests never get downgraded to GET by HTTP 301.
+        let effective_base = origin_of(&final_url).unwrap_or(base);
+        videos::extract_episode_videos(&html, &effective_base, &final_url)
     }
 
     fn schedule(&self) -> ExtResult<Vec<ScheduleDay>> {
@@ -253,6 +265,16 @@ impl Extension for Otakudesu {
 }
 
 lumen_extension!(Otakudesu);
+
+fn origin_of(url: &str) -> Option<String> {
+    let scheme_end = url.find("://")?;
+    let rest = &url[scheme_end + 3..];
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    if host_end == 0 {
+        return None;
+    }
+    Some(format!("{}{}", &url[..scheme_end + 3], &rest[..host_end]))
+}
 
 #[cfg(test)]
 mod tests {
@@ -310,6 +332,7 @@ mod tests {
             } else if url.contains("desustream.net/dstream/arcg") {
                 r#"<script>jwplayer("p").setup({file:"https://archive.org/download/mock/ep12-720p.mp4"});</script>"#.to_string()
             } else if url.trim_end_matches('/').ends_with("otakudesu.blog")
+                || url.trim_end_matches('/').ends_with("otakudesu.show")
                 || url.trim_end_matches('/').ends_with("otakudesu.custom")
             {
                 FIX_HOME.to_string()

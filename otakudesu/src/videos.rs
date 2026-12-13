@@ -67,16 +67,39 @@ pub fn extract_episode_videos(
         .iter()
         .filter(|m| !m.is_default && is_supported_mirror(&m.server))
         .collect();
-    // Prefer higher quality (720p -> 480p -> 360p) first.
-    candidates.sort_by_key(|a| std::cmp::Reverse(quality_rank(&a.quality)));
+    // Prefer higher quality (720p -> 480p -> 360p), and within each tier prefer
+    // reliable non-IP-locked mirrors (odcdn, filedon, vidhide) over googlevideo.
+    candidates.sort_by_key(|a| {
+        (
+            std::cmp::Reverse(quality_rank(&a.quality)),
+            std::cmp::Reverse(mirror_reliability_rank(&a.server)),
+        )
+    });
 
     if !candidates.is_empty() {
-        if let Some(nonce) = fetch_or_cached_nonce(base_url, episode_url, &nonce_action) {
-            let ajax_url = format!("{}/wp-admin/admin-ajax.php", base_url.trim_end_matches('/'));
-            for mirror in candidates.into_iter().take(6) {
-                if let Some(iframe_url) =
-                    fetch_mirror_iframe(&ajax_url, episode_url, &embed_action, &nonce, mirror)
-                {
+        let ajax_url = format!("{}/wp-admin/admin-ajax.php", base_url.trim_end_matches('/'));
+        if let Some((mut nonce, mut from_cache)) =
+            fetch_or_cached_nonce(&ajax_url, episode_url, &nonce_action)
+        {
+            for mirror in candidates.into_iter().take(8) {
+                let mut iframe_url =
+                    fetch_mirror_iframe(&ajax_url, episode_url, &embed_action, &nonce, mirror);
+                // WordPress nonces expire after 12-24h; if a cached nonce fails,
+                // refresh it once and retry the mirror request.
+                if iframe_url.is_none() && from_cache {
+                    from_cache = false;
+                    if let Some(fresh) = fetch_fresh_nonce(&ajax_url, episode_url, &nonce_action) {
+                        nonce = fresh;
+                        iframe_url = fetch_mirror_iframe(
+                            &ajax_url,
+                            episode_url,
+                            &embed_action,
+                            &nonce,
+                            mirror,
+                        );
+                    }
+                }
+                if let Some(iframe_url) = iframe_url {
                     let resolved = lumen_resolvers::resolve_embed(
                         &iframe_url,
                         episode_url,
@@ -99,6 +122,16 @@ pub fn extract_episode_videos(
             "tidak ada sumber video yang dapat diputar untuk episode ini",
         ));
     }
+
+    // Place non-IP-locked streams (odcloud/filedon/vidhide/archive) ahead of
+    // IP-bound googlevideo URLs within the same quality tier so playback succeeds
+    // immediately on first open.
+    sources.sort_by_key(|s| {
+        (
+            std::cmp::Reverse(quality_rank(s.quality.as_deref().unwrap_or(""))),
+            std::cmp::Reverse(stream_reliability_rank(s)),
+        )
+    });
     Ok(sources)
 }
 
@@ -159,15 +192,18 @@ fn extract_ajax_actions(html: &str) -> (String, String) {
     }
 }
 
-fn fetch_or_cached_nonce(base_url: &str, referer: &str, action: &str) -> Option<String> {
+fn fetch_or_cached_nonce(ajax_url: &str, referer: &str, action: &str) -> Option<(String, bool)> {
     if let Some(cached) = host::kv_get(KV_NONCE_KEY) {
         if !cached.is_empty() {
-            return Some(cached);
+            return Some((cached, true));
         }
     }
-    let ajax_url = format!("{}/wp-admin/admin-ajax.php", base_url.trim_end_matches('/'));
+    fetch_fresh_nonce(ajax_url, referer, action).map(|n| (n, false))
+}
+
+fn fetch_fresh_nonce(ajax_url: &str, referer: &str, action: &str) -> Option<String> {
     let resp = host::http_post_form(
-        &ajax_url,
+        ajax_url,
         &[("action", action)],
         vec![("Referer".to_string(), referer.to_string())],
     )
@@ -222,13 +258,44 @@ fn fetch_mirror_iframe(
 
 fn is_supported_mirror(server: &str) -> bool {
     let s = server.to_ascii_lowercase();
-    s.contains("otaku")
-        || s.contains("odstream")
-        || s.contains("ondesu")
+    s.contains("odcdn")
+        || s.contains("filedon")
         || s.contains("vidhide")
         || s.contains("pdrain")
+        || s.contains("odstream")
+        || s.contains("otaku")
+        || s.contains("ondesu")
         || s.contains("mp4")
         || s.contains("desu")
+}
+
+fn mirror_reliability_rank(server: &str) -> u32 {
+    let s = server.to_ascii_lowercase();
+    if s.contains("odcdn") {
+        5
+    } else if s.contains("filedon") {
+        4
+    } else if s.contains("vidhide") || s.contains("pdrain") {
+        3
+    } else if s.contains("odstream") || s.contains("mp4") {
+        2
+    } else {
+        1
+    }
+}
+
+fn stream_reliability_rank(src: &VideoSource) -> u32 {
+    let u = src.url.to_ascii_lowercase();
+    if u.contains("odcloud.net") || u.contains("r2.cloudflarestorage.com") {
+        4
+    } else if u.contains("archive.org") || u.contains("pixeldrain.com") {
+        3
+    } else if u.contains("googlevideo.com") {
+        // Blogger/GoogleVideo URLs extracted server-side are often IP-bound to the embed server.
+        0
+    } else {
+        2
+    }
 }
 
 fn quality_rank(q: &str) -> u32 {
